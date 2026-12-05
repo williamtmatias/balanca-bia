@@ -904,8 +904,67 @@ function finishSession(c,force){
   openDlg(`<h2>Treino concluído</h2><div class="kpis" style="margin:10px 0">${kpiT(hms(log.dur),'duração')}${kpiT(nSets(log),'séries')}${kpiT(fInt(v),'kg de volume')}</div>
   ${pv?`<p>Volume ${sg((v/pv-1)*100,0)}% em relação ao último treino ${esc(a.day)} (${dd(before.t)}).</p>`:''}
   ${prs.length?`<div class="note"><b>${prs.length===1?'Novo recorde':prs.length+' novos recordes'}</b><br>${prs.map(esc).join('<br>')}</div>`:''}
-`);
+  <button class="pri" id="fnSh" style="margin-top:12px;width:100%">Enviar resumo do treino</button>`);
+  $('#fnSh').onclick=()=>shareDlg(c,'Exportar treino',logText(c,log),()=>logPdf(c,log));
   render();
+}
+
+
+/* ---------- exportar treino ---------- */
+const waLink=(c,txt)=>(c.phone?'https://wa.me/'+c.phone.replace(/\D/g,'').replace(/^(?!55)/,'55'):'https://wa.me/')+'?text='+encodeURIComponent(txt);
+function printHtml(html,title){$('#print').innerHTML=html;const old=document.title;document.title=title;setTimeout(()=>{window.print();document.title=old},150)}
+function shareDlg(c,title,txt,pdf){
+  openDlg(`<h2>${esc(title)}</h2><p class="mut">Envie o texto pelo WhatsApp ou gere o PDF (na tela de impressão, escolha <b>Salvar como PDF</b>).</p>
+  <textarea id="shT" style="min-height:220px;font-size:14px;margin-top:8px">${esc(txt)}</textarea>
+  <div class="row" style="margin-top:10px"><a class="btn pri" href="${esc(waLink(c,txt))}" target="_blank" rel="noopener">WhatsApp</a>${pdf?'<button id="shP">PDF</button>':''}<button id="shC">Copiar</button>${navigator.share?'<button id="shS">Compartilhar</button>':''}</div>`);
+  $('#shC').onclick=()=>navigator.clipboard.writeText($('#shT').value).then(()=>toast('Copiado'),()=>toast('Selecione e copie o texto'));
+  $('#shS')?.addEventListener('click',()=>navigator.share({text:$('#shT').value}).catch(()=>{}));
+  $('#shP')?.addEventListener('click',()=>{dlg.close();pdf()});
+}
+const pdfHead=(c,t)=>`<div class="ph"><div><h1>${t}</h1><div>${esc(c.name)}${c.birth?' · '+ageAt(c,Date.now())+' anos':''}${c.goal?' · Objetivo: '+esc(c.goal):''}</div></div><div style="text-align:right">Emitido em ${dd(Date.now())}${S.pro?'<br>Avaliador: '+esc(S.pro):''}</div></div>`;
+const lastKg=(c,id)=>{const p=prevSets(c,id);if(!p)return null;const n=p.sets.filter(isN);return n.length?Math.max(...n.map(x=>x.kg||0))||null:null};
+function planText(c){
+  const p=c.plan,cf=p.cfg,ms=meso(c),L=[`*Plano de treino — ${c.name}*`,`${LV[cf.level]} · ${cf.days} dias por semana`,`Semana: ${WD.map((w,i)=>{const x=SCHED[cf.days][i];return w+' '+(x==='~'?(p.highFat?'cardio':'folga'):x==='-'?'folga':x)}).join(' · ')}`,`Mesociclo ${ms.cyc}, ${wkTxt(ms)}: ${rirTxt(ms.rir)}.`,''];
+  p.days.forEach(d=>{L.push(`*${d.id} · ${d.name}*`);d.ex.forEach((e,i)=>{const kg=lastKg(c,e.id);L.push(`${i+1}. ${e.name} — ${e.sets}×${e.lo}–${e.hi}${e.unit==='s'?' s':''} · desc. ${restTxt(e.rest)}${e.tech==='drop'?' · +drop-set':''}${kg?` · carga atual ${fk(kg)} kg`:''}`)});L.push('')});
+  L.push(`*Aeróbico:* ${p.cardio}`);if(p.kcal||p.prot)L.push(`*Alimentação (estimativa):* ${p.kcal?p.kcal.toLocaleString('pt-BR')+' kcal/dia':''}${p.kcal&&p.prot?' · ':''}${p.prot?p.prot+' g de proteína/dia':''}`);
+  L.push('','Progressão: quando fizer o topo da faixa de repetições em todas as séries, suba a carga e volte ao início da faixa.');
+  return L.join('\n');
+}
+function planPdf(c){
+  const p=c.plan,cf=p.cfg,ms=meso(c),rs=Object.entries(cf.restr||{}).filter(x=>x[1]).map(x=>x[0]);
+  let h=pdfHead(c,'Plano de Treino')+`<div class="sec"><h2>Estrutura</h2><p>${LV[cf.level]} · ${cf.days} dias por semana${rs.length?' · cuidados: '+rs.join(', '):''}${p.basis?` · baseado na avaliação de ${dd(p.basis.t)}`:''}</p>
+  <table><thead><tr>${WD.map(w=>`<th style="text-align:center">${w}</th>`).join('')}</tr></thead><tbody><tr>${SCHED[cf.days].map(x=>`<td style="text-align:center">${x==='~'?(p.highFat?'Cardio':'Folga'):x==='-'?'Folga':'<b>'+x+'</b>'}</td>`).join('')}</tr></tbody></table>
+  <p style="margin-top:6px"><b>Mesociclo ${ms.cyc}, ${wkTxt(ms)}:</b> ${rirTxt(ms.rir)}. Sequência: ${MESO[cf.level].map((r,i)=>r==='d'?'semana leve':'S'+(i+1)+' '+(r===0?'0–1':r)+' RIR').join(' → ')}.</p></div>`;
+  h+=p.days.map(d=>`<div class="sec"><h2>Treino ${d.id} · ${esc(d.name)}</h2><table><thead><tr><th>#</th><th style="text-align:left">Exercício</th><th>Séries</th><th>Repetições</th><th>Descanso</th><th>Carga atual</th><th style="text-align:left">Observação</th></tr></thead><tbody>
+  ${d.ex.map((e,i)=>{const kg=lastKg(c,e.id);return`<tr><td>${i+1}</td><td style="text-align:left"><b>${esc(e.name)}</b><br><span style="color:#666">${esc(exInfo(c,e.id).mus||'')}</span></td><td>${e.sets}${e.tech==='drop'?' + drop':''}</td><td>${e.lo}–${e.hi}${e.unit==='s'?' s':''}</td><td>${restTxt(e.rest)}</td><td>${kg?fk(kg)+' kg':'—'}</td><td style="text-align:left;white-space:normal;font-size:10px">${esc(e.note||'')}</td></tr>`}).join('')}</tbody></table></div>`).join('');
+  h+=`<div class="sec"><h2>Orientações</h2><p><b>Progressão dupla:</b> trabalhe dentro da faixa de repetições; ao fazer o topo da faixa em todas as séries, suba a carga e volte ao início da faixa.</p>
+  <p><b>Aquecimento:</b> 5 min de bike ou elíptico e 2 séries de aproximação no primeiro exercício (≈50% × 10 e 75% × 5).</p>${cf.level==='adv'?'<p><b>Drop-set:</b> logo após a última série, tire ~25% da carga e faça o máximo de repetições.</p>':''}
+  <p><b>Aeróbico:</b> ${esc(p.cardio)}</p>${p.kcal||p.prot?`<p><b>Alimentação (estimativa):</b> ${p.kcal?p.kcal.toLocaleString('pt-BR')+' kcal por dia':''}${p.kcal&&p.prot?' e ':''}${p.prot?p.prot+' g de proteína por dia':''}. Ajuste com nutricionista.</p>`:''}
+  ${p.notes.map(n=>`<p>${esc(n)}</p>`).join('')}</div><div class="foot">RIR = repetições sobrando no fim da série. Plano gerado a partir da avaliação física e das preferências informadas.</div>`;
+  printHtml(h,'Treino - '+c.name+' - '+new Date().toISOString().slice(0,10));
+}
+function logText(c,l){
+  const L=[`*Treino ${l.dayName?l.day+' · '+l.dayName:l.day} — ${c.name}*`,`${dh(l.t)}${l.dur?' · '+Math.round(l.dur/6e4)+' min':''} · ${nSets(l)} séries · ${fInt(vol(l))} kg de volume`,''];
+  l.ex.forEach(e=>L.push(`• ${e.name}: ${e.sets.map(setTxt).join(' · ')}`));
+  if(l.note)L.push('',`Obs.: ${l.note}`);L.push('','(A = aquecimento, D = drop-set; carga×repetições)');return L.join('\n');
+}
+function logPdf(c,l){
+  printHtml(pdfHead(c,'Registro de Treino')+`<div class="sec"><h2>${esc(l.dayName?l.day+' · '+l.dayName:'Treino '+l.day)} · ${dh(l.t)}</h2><div class="pk"><div><b>${l.dur?Math.round(l.dur/6e4)+' min':'—'}</b>Duração</div><div><b>${nSets(l)}</b>Séries</div><div><b>${fInt(vol(l))} kg</b>Volume</div><div><b>${l.prs||0}</b>Recordes</div></div>
+  <table style="margin-top:10px"><thead><tr><th style="text-align:left">Exercício</th><th style="text-align:left">Séries (carga × repetições)</th></tr></thead><tbody>${l.ex.map(e=>`<tr><td style="text-align:left"><b>${esc(e.name)}</b></td><td style="text-align:left;white-space:normal">${e.sets.map(setTxt).join(' · ')}</td></tr>`).join('')}</tbody></table>${l.note?`<p><b>Observações:</b> ${esc(l.note)}</p>`:''}</div><div class="foot">A = aquecimento · D = drop-set.</div>`,'Treino '+l.day+' - '+c.name+' - '+new Date(l.t).toISOString().slice(0,10));
+}
+function histPdf(c){
+  const now=Date.now(),L=c.logs.filter(l=>l.t>now-30*864e5).sort(byT),all=c.logs.slice().sort(byT);
+  const ex={};all.forEach(l=>l.ex.forEach(e=>{const N=e.sets.filter(isN);if(!N.length)return;const b=Math.max(...N.map(e1rm)),mk=Math.max(...N.map(s=>s.kg||0)),x=ex[e.id]||(ex[e.id]={name:e.name,first:b,firstKg:mk,firstT:l.t,n:0});x.n++;x.last=b;x.lastKg=mk;x.lastT=l.t;x.best=Math.max(x.best||0,b)}));
+  let h=pdfHead(c,'Histórico de Treinos')+`<div class="sec"><h2>Últimos 30 dias</h2><div class="pk"><div><b>${L.length}</b>Treinos</div><div><b>${L.reduce((s,l)=>s+nSets(l),0)}</b>Séries</div><div><b>${fInt(L.reduce((s,l)=>s+vol(l),0))} kg</b>Volume total</div><div><b>${L.reduce((s,l)=>s+(l.prs||0),0)}</b>Recordes</div></div>
+  <table style="margin-top:10px"><thead><tr><th style="text-align:left">Data</th><th style="text-align:left">Treino</th><th>Duração</th><th>Séries</th><th>Volume</th></tr></thead><tbody>${L.slice().reverse().map(l=>`<tr><td style="text-align:left">${dd(l.t)}</td><td style="text-align:left">${esc(l.dayName?l.day+' · '+l.dayName:'Treino '+l.day)}</td><td>${l.dur?Math.round(l.dur/6e4)+' min':'—'}</td><td>${nSets(l)}</td><td>${fInt(vol(l))} kg</td></tr>`).join('')||'<tr><td colspan="5">Nenhum treino no período.</td></tr>'}</tbody></table></div>`;
+  const xs=Object.values(ex).filter(x=>x.best>0).sort((a,b)=>b.n-a.n);
+  if(xs.length)h+=`<div class="sec"><h2>Evolução por exercício (desde o primeiro registro)</h2><table><thead><tr><th style="text-align:left">Exercício</th><th>Sessões</th><th>Carga inicial</th><th>Carga atual</th><th>1RM est. inicial</th><th>1RM est. atual</th><th>Evolução</th></tr></thead><tbody>${xs.map(x=>`<tr><td style="text-align:left">${esc(x.name)}</td><td>${x.n}</td><td>${x.firstKg?fk(x.firstKg)+' kg':'—'}</td><td>${x.lastKg?fk(x.lastKg)+' kg':'—'}</td><td>${f(x.first,1)}</td><td>${f(x.last,1)}</td><td><b>${x.n>1?sg((x.last/x.first-1)*100,0)+'%':'—'}</b></td></tr>`).join('')}</tbody></table></div>`;
+  h+=`<div class="foot">1RM estimado pela fórmula de Epley (carga × (1 + repetições/30)), usando a melhor série válida de cada sessão.</div>`;
+  printHtml(h,'Historico de treinos - '+c.name+' - '+new Date().toISOString().slice(0,10));
+}
+function histText(c){
+  const now=Date.now(),L=c.logs.filter(l=>l.t>now-30*864e5).sort(byT);
+  return[`*Treinos dos últimos 30 dias — ${c.name}*`,`${L.length} treinos · ${L.reduce((s,l)=>s+nSets(l),0)} séries · ${fInt(L.reduce((s,l)=>s+vol(l),0))} kg de volume · ${L.reduce((s,l)=>s+(l.prs||0),0)} recordes`,'',...L.slice().reverse().map(l=>`• ${dd(l.t)} — ${l.dayName?l.day+' · '+l.dayName:'Treino '+l.day} (${nSets(l)} séries, ${fInt(vol(l))} kg)`)].join('\n');
 }
 
 function vTreino(c){
@@ -952,7 +1011,7 @@ function exCard(c,a,e,ei){
 function planHtml(c){
   const ok=c.plan?.v===2;if(!ok||tEdit){if(!tTmp)tTmp=JSON.parse(JSON.stringify(tcfg(c)));return setupHtml(c,ok)}
   const p=c.plan,cf=p.cfg,ms=meso(c),rs=Object.entries(cf.restr||{}).filter(x=>x[1]).map(x=>x[0]);
-  let h=`<div class="card"><div class="row between"><div><h2>Plano de treino</h2><p class="mut">${LV[cf.level]} · ${cf.days} dias por semana${rs.length?' · cuidado com '+rs.join(', '):''}${p.basis?` · avaliação de ${dd(p.basis.t)}`:''}</p></div><button class="sm" id="tCfg">Configurar</button></div>
+  let h=`<div class="card"><div class="row between"><div><h2>Plano de treino</h2><p class="mut">${LV[cf.level]} · ${cf.days} dias por semana${rs.length?' · cuidado com '+rs.join(', '):''}${p.basis?` · avaliação de ${dd(p.basis.t)}`:''}</p></div><span class="row"><button class="sm pri" id="tExp">Exportar</button><button class="sm" id="tCfg">Configurar</button></span></div>
   <div class="scroll" style="margin-top:8px"><table class="wkt"><thead><tr>${WD.map(w=>`<th>${w}</th>`).join('')}</tr></thead><tbody><tr>${SCHED[cf.days].map(x=>`<td>${x==='~'?`<span class="mut">${p.highFat?'Cardio':'Folga'}</span>`:x==='-'?'<span class="mut">Folga</span>':'<b>'+x+'</b>'}</td>`).join('')}</tr></tbody></table></div></div>
   <div class="card"><div class="row between"><h3 style="margin:0">Mesociclo ${ms.cyc} · ${wkTxt(ms)}</h3><button class="sm ghost" id="tMeso">Recomeçar</button></div>
   <div class="mz">${MESO[cf.level].map((r,i)=>`<div class="${i===ms.w?'on':''}"><b>${r==='d'?'Leve':'S'+(i+1)}</b><span>${r==='d'?'½ séries':r===0?'0–1 RIR':r+' RIR'}</span></div>`).join('')}</div>
@@ -984,7 +1043,7 @@ function histHtml(c){
   const L=c.logs.slice().sort((a,b)=>b.t-a.t),now=Date.now(),m30=L.filter(l=>l.t>now-30*864e5);
   if(!L.length)return`<div class="empty"><h2>Nenhum treino ainda</h2><p class="mut">Os treinos concluídos aparecem aqui, com recordes e a evolução de cada exercício.</p></div>`;
   const durs=m30.filter(l=>l.dur).map(l=>l.dur);
-  let h=`<div class="card"><div class="kpis">${kpiT(m30.length,'treinos em 30 dias')}${kpiT(durs.length?Math.round(durs.reduce((a,b)=>a+b,0)/durs.length/6e4):'–','min por treino, em média')}${kpiT(m30.reduce((s,l)=>s+(l.prs||0),0),'recordes em 30 dias')}</div></div>`;
+  let h=`<div class="card"><div class="row between" style="margin-bottom:10px"><h3 style="margin:0">Resumo</h3><button class="sm pri" id="tHExp">Exportar histórico</button></div><div class="kpis">${kpiT(m30.length,'treinos em 30 dias')}${kpiT(durs.length?Math.round(durs.reduce((a,b)=>a+b,0)/durs.length/6e4):'–','min por treino, em média')}${kpiT(m30.reduce((s,l)=>s+(l.prs||0),0),'recordes em 30 dias')}</div></div>`;
   const done={},plan={};
   L.filter(l=>l.t>now-7*864e5).forEach(l=>l.ex.forEach(e=>{const mu=e.mus||exInfo(c,e.id).mus;if(mu)done[mu]=(done[mu]||0)+e.sets.filter(isN).length}));
   if(c.plan?.v===2)c.plan.days.forEach(d=>d.ex.forEach(e=>{const mu=exInfo(c,e.id).mus;if(mu)plan[mu]=(plan[mu]||0)+e.sets}));
@@ -1006,6 +1065,8 @@ function bindTreino(c){
     if(d.xc){const i=tTmp.excl.indexOf(d.xc);i>=0?tTmp.excl.splice(i,1):tTmp.excl.push(d.xc);return rr(c)}
     if(b.id==='tGen'){c.tcfg=tTmp;tTmp=null;tEdit=false;c.plan=genPlan(c);tSub='treinar';tPrev=null;save();toast('Plano gerado');vTreino(c);scrollTo(0,0);return}
     if(b.id==='tCfgX'){tEdit=false;tTmp=null;return rr(c)}
+    if(b.id==='tExp')return shareDlg(c,'Exportar plano de treino',planText(c),()=>planPdf(c));
+    if(b.id==='tHExp')return shareDlg(c,'Exportar histórico',histText(c),()=>histPdf(c));
     if(b.id==='tCfg'){tEdit=true;tTmp=JSON.parse(JSON.stringify(tcfg(c)));vTreino(c);scrollTo(0,0);return}
     if(b.id==='tMeso'){if(!d.sure){d.sure=1;b.textContent='Toque de novo';return}c.plan.mesoStart=Date.now();save();toast('Mesociclo recomeçado na semana 1');return rr(c)}
     if(d.pm){const[di,i]=d.pm.split('|');return planMenu(c,di,+i)}
@@ -1099,8 +1160,8 @@ function logDetail(c,t){
   openDlg(`<h2>${esc(l.dayName?l.day+' · '+l.dayName:'Treino '+l.day)}</h2><p class="mut">${dh(l.t)}${l.dur?' · '+Math.round(l.dur/6e4)+' min':''} · ${nSets(l)} séries · ${fInt(vol(l))} kg</p>
   ${l.ex.map(e=>`<div class="hist"><div><b>${esc(e.name)}</b><span>${e.sets.map(setTxt).join(' · ')}</span></div></div>`).join('')}
   ${l.note?`<p class="note">${esc(l.note)}</p>`:''}
-  <div class="row" style="margin-top:14px;justify-content:space-between"><button class="ghost danger" id="lgDel">Apagar treino</button><button id="lgX">Fechar</button></div>`,true);
-  $('#lgX').onclick=()=>dlg.close();
+  <div class="row" style="margin-top:14px;justify-content:space-between"><button class="ghost danger" id="lgDel">Apagar treino</button><span class="row"><button class="pri" id="lgSh">Exportar</button><button id="lgX">Fechar</button></span></div>`,true);
+  $('#lgX').onclick=()=>dlg.close();$('#lgSh').onclick=()=>shareDlg(c,'Exportar treino',logText(c,l),()=>logPdf(c,l));
   $('#lgDel').onclick=e=>{const b=e.currentTarget;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Toque de novo para apagar';return}c.logs=c.logs.filter(x=>x.t!==t);save();dlg.close();toast('Treino apagado');rr(c)};
 }
 function exProgress(c,id){
